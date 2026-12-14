@@ -20,7 +20,7 @@ if (!defined('ABSPATH')) {
     exit; // Exit if accessed directly
 }
 // Define plugin constants
-define('DSN_WOO_POWERALL_VERSION', '1.2.17');
+define('DSN_WOO_POWERALL_VERSION', '1.2.18');
 define('DSN_WOO_POWERALL_PLUGIN_FILE', __FILE__);
 define('DSN_WOO_POWERALL_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('DSN_WOO_POWERALL_PLUGIN_URL', plugin_dir_url(__FILE__));
