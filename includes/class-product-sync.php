@@ -776,14 +776,14 @@ class Product_Sync {
     }
 
     /**
-     * Price a product from Powerall only (STIHL promotions ignored).
+     * Price a product from Powerall first, STIHL promotions second.
      *
      * Regular price: AdvicePrice (adviesprijs), or SalesPrice when AdvicePrice is 0.
      * Sale price: PromotionalPrice (actieprijs) when above 0 and below the regular
-     * price; otherwise no sale. Powerall has no promotion dates, so any sale dates
-     * (e.g. left by a STIHL promotion) are cleared. Prices excluding VAT get 21%
-     * added, as in the default price logic. Changes are set on $product, which the
-     * caller saves.
+     * price, with no dates (Powerall has none). Without one, the product's running
+     * or upcoming STIHL promotion from Syndified, with its start and end dates.
+     * Otherwise no sale. Prices excluding VAT get 21% added, as in the default
+     * price logic. Changes are set on $product, which the caller saves.
      *
      * @param \WC_Product $product
      * @param array $product_data Powerall product record
@@ -831,24 +831,43 @@ class Product_Sync {
             }
             return $current !== '' && abs(floatval($current) - $target) < 0.005;
         };
-        $has_dates = $product->get_date_on_sale_from('edit') || $product->get_date_on_sale_to('edit');
 
-        if ($same($current_regular, $regular) && $same($current_sale, $sale) && !$has_dates) {
+        $sale_from = null;
+        $sale_to = null;
+        $source = $sale !== null ? 'Powerall actieprijs' : 'none';
+        if ($sale === null) {
+            $stihl = Stihl_Promotion::find($product);
+            if ($stihl && $stihl['price'] < $regular && !self::is_rounding_difference($stihl['price'], $regular)) {
+                $sale = $stihl['price'];
+                $sale_from = $stihl['start'];
+                $sale_to = $stihl['end'];
+                $source = 'STIHL promotion';
+            }
+        }
+
+        $timestamp = function ($date) {
+            return $date ? $date->getTimestamp() : null;
+        };
+        $same_dates = $timestamp($product->get_date_on_sale_from('edit')) === $sale_from
+            && $timestamp($product->get_date_on_sale_to('edit')) === $sale_to;
+
+        if ($same($current_regular, $regular) && $same($current_sale, $sale) && $same_dates) {
             return array('changed' => false, 'price' => $sale !== null ? $sale : $regular);
         }
 
         $product->set_regular_price(wc_format_decimal($regular));
         $product->set_sale_price($sale !== null ? wc_format_decimal($sale) : '');
-        $product->set_date_on_sale_from('');
-        $product->set_date_on_sale_to('');
+        $product->set_date_on_sale_from($sale_from ?: '');
+        $product->set_date_on_sale_to($sale_to ?: '');
 
         $this->logger->info(sprintf(
-            'Powerall pricing (STIHL promotions ignored) for SKU %s: regular %s -> %s, sale %s -> %s',
+            'Powerall pricing for SKU %s: regular %s -> %s, sale %s -> %s (%s)',
             $sku,
             $current_regular !== '' ? $current_regular : '(none)',
             $regular,
             $current_sale !== '' ? $current_sale : '(none)',
-            $sale !== null ? $sale : '(none)'
+            $sale !== null ? $sale : '(none)',
+            $source
         ));
 
         return array('changed' => true, 'price' => $sale !== null ? $sale : $regular);
