@@ -289,6 +289,12 @@ class DSN_Woo_Powerall {
     private function register_hooks() {
         add_filter('cron_schedules', array($this, 'add_custom_cron_schedules'));
 
+        // Stop Syndified from applying STIHL promotion prices when the shop
+        // prices products from Powerall only.
+        add_filter('syndified_apply_stihl_sale_price', function ($apply) {
+            return Product_Sync::ignores_stihl_promotions() ? false : $apply;
+        });
+
         $next_daily_sync = wp_next_scheduled(self::DAILY_SYNC_HOOK);
         if (!$next_daily_sync) {
             $scheduled = wp_schedule_event(time(), 'daily', self::DAILY_SYNC_HOOK);

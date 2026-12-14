@@ -9,6 +9,23 @@ class Product_Sync {
     private const MAX_STORED_ERRORS = 5;
 
     /**
+     * Option: '1' = ignore STIHL (Syndified) promotions and price products from
+     * Powerall only, using AdvicePrice/SalesPrice as the regular price and
+     * PromotionalPrice (actieprijs) as the sale price. Default '0' keeps the
+     * STIHL promotions in charge.
+     */
+    public const IGNORE_STIHL_PROMOS_OPTION = 'dsn_woo_powerall_ignore_stihl_promotions';
+
+    /**
+     * Whether the shop prices products from Powerall only, ignoring STIHL promotions.
+     *
+     * @return bool
+     */
+    public static function ignores_stihl_promotions() {
+        return get_option(self::IGNORE_STIHL_PROMOS_OPTION, '0') === '1';
+    }
+
+    /**
      * Logger instance
      *
      * @var Logger
@@ -519,7 +536,16 @@ class Product_Sync {
         $stock_status_changed = false;
 
         $use_powerall_price = get_option('dsn_woo_powerall_use_sale_price', '1');
-        if ($use_powerall_price) {
+        $own_promotions = $use_powerall_price && self::ignores_stihl_promotions();
+        if ($own_promotions) {
+            $own_price = $this->apply_powerall_promotion_pricing($product, $product_data, $sku);
+            $new_price = $own_price['price'];
+            $price_changed = $own_price['changed'];
+
+            if ($price_changed && $this->sync_report) {
+                $this->sync_report->record_price_change($product, $sku, $old_regular_price, (string) $old_price);
+            }
+        } elseif ($use_powerall_price) {
             // Use PromotionalPrice when present and non-zero, otherwise fall back to SalesPrice.
             $promotional_price = $product_data['PromotionalPrice'] ?? '';
             $has_promo_price   = $promotional_price !== '' && $promotional_price !== null && floatval($promotional_price) > 0;
@@ -683,10 +709,13 @@ class Product_Sync {
         if ($price_changed || $stock_changed) {
             $this->sync_meta_to_wpml_translations(
                 $saved_product_id,
-                $price_changed ? $new_price : null,
+                $price_changed && !$own_promotions ? $new_price : null,
                 $stock_changed ? $new_stock : null,
                 $new_stock_status
             );
+        }
+        if ($price_changed && $own_promotions) {
+            $this->sync_prices_to_wpml_translations($saved_product_id, $product);
         }
 
         $result['status'] = 'updated';
@@ -706,6 +735,117 @@ class Product_Sync {
         $this->record_sync_snapshot($saved_product_id, 'updated', $changes, $product_data, $new_price, $new_stock, $new_stock_status, $result['message']);
 
         return $result;
+    }
+
+    /**
+     * Price a product from Powerall only (STIHL promotions ignored).
+     *
+     * Regular price: AdvicePrice (adviesprijs), or SalesPrice when AdvicePrice is 0.
+     * Sale price: PromotionalPrice (actieprijs) when above 0 and below the regular
+     * price; otherwise no sale. Powerall has no promotion dates, so any sale dates
+     * (e.g. left by a STIHL promotion) are cleared. Prices excluding VAT get 21%
+     * added, as in the default price logic. Changes are set on $product, which the
+     * caller saves.
+     *
+     * @param \WC_Product $product
+     * @param array $product_data Powerall product record
+     * @param string $sku For logging
+     * @return array{changed: bool, price: mixed} price is the price shown in logs
+     */
+    private function apply_powerall_promotion_pricing($product, array $product_data, $sku) {
+        $price_includes_vat = isset($product_data['SalesPriceIsIncVat'])
+            ? filter_var($product_data['SalesPriceIsIncVat'], FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE)
+            : null;
+        $to_shop_price = function ($value) use ($price_includes_vat) {
+            if ($value === '' || $value === null || floatval($value) <= 0) {
+                return null;
+            }
+            $value = floatval($value);
+            if ($price_includes_vat === false) {
+                $value *= 1.21;
+            }
+            return round($value, 2);
+        };
+
+        $regular = $to_shop_price($product_data['AdvicePrice'] ?? null);
+        if ($regular === null) {
+            $regular = $to_shop_price($product_data['SalesPrice'] ?? null);
+        }
+
+        $current_regular = (string) $product->get_regular_price('edit');
+        $current_sale = (string) $product->get_sale_price('edit');
+
+        if ($regular === null) {
+            $this->logger->warning('No AdvicePrice or SalesPrice in Powerall for SKU ' . $sku . '; price left unchanged.');
+            return array('changed' => false, 'price' => $current_sale !== '' ? $current_sale : $current_regular);
+        }
+
+        $promo = $to_shop_price($product_data['PromotionalPrice'] ?? null);
+        $sale = $promo !== null && $promo < $regular ? $promo : null;
+
+        $same = function ($current, $target) {
+            if ($target === null) {
+                return $current === '';
+            }
+            return $current !== '' && abs(floatval($current) - $target) < 0.005;
+        };
+        $has_dates = $product->get_date_on_sale_from('edit') || $product->get_date_on_sale_to('edit');
+
+        if ($same($current_regular, $regular) && $same($current_sale, $sale) && !$has_dates) {
+            return array('changed' => false, 'price' => $sale !== null ? $sale : $regular);
+        }
+
+        $product->set_regular_price(wc_format_decimal($regular));
+        $product->set_sale_price($sale !== null ? wc_format_decimal($sale) : '');
+        $product->set_date_on_sale_from('');
+        $product->set_date_on_sale_to('');
+
+        $this->logger->info(sprintf(
+            'Powerall pricing (STIHL promotions ignored) for SKU %s: regular %s -> %s, sale %s -> %s',
+            $sku,
+            $current_regular !== '' ? $current_regular : '(none)',
+            $regular,
+            $current_sale !== '' ? $current_sale : '(none)',
+            $sale !== null ? $sale : '(none)'
+        ));
+
+        return array('changed' => true, 'price' => $sale !== null ? $sale : $regular);
+    }
+
+    /**
+     * Copy regular price, sale price and cleared sale dates to WPML translations.
+     *
+     * @param int $product_id Original (source-language) product ID
+     * @param \WC_Product $product The saved original product
+     * @return void
+     */
+    private function sync_prices_to_wpml_translations(int $product_id, $product): void {
+        $trid = apply_filters('wpml_element_trid', null, $product_id, 'post_product');
+        if (!$trid) {
+            return;
+        }
+
+        $translations = apply_filters('wpml_get_element_translations', null, $trid, 'post_product');
+        if (!is_array($translations) || empty($translations)) {
+            return;
+        }
+
+        $regular = (string) $product->get_regular_price('edit');
+        $sale = (string) $product->get_sale_price('edit');
+
+        foreach ($translations as $translation) {
+            $translated_id = (int) ($translation->element_id ?? 0);
+            if (!$translated_id || $translated_id === $product_id) {
+                continue;
+            }
+
+            update_post_meta($translated_id, '_regular_price', $regular);
+            update_post_meta($translated_id, '_sale_price', $sale);
+            update_post_meta($translated_id, '_price', $sale !== '' ? $sale : $regular);
+            delete_post_meta($translated_id, '_sale_price_dates_from');
+            delete_post_meta($translated_id, '_sale_price_dates_to');
+            wc_delete_product_transients($translated_id);
+        }
     }
 
     /**

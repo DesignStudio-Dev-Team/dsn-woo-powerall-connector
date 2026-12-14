@@ -86,6 +86,12 @@ class Admin_Settings {
         register_setting('dsn_woo_powerall_settings', 'dsn_woo_powerall_token');
         register_setting('dsn_woo_powerall_settings', 'dsn_woo_powerall_sync_frequency');
         register_setting('dsn_woo_powerall_settings', 'dsn_woo_powerall_use_sale_price');
+        register_setting('dsn_woo_powerall_settings', Product_Sync::IGNORE_STIHL_PROMOS_OPTION, array(
+            'sanitize_callback' => function ($value) {
+                return $value === '1' ? '1' : '0';
+            },
+            'default' => '0',
+        ));
         register_setting('dsn_woo_powerall_settings', Sync_Notifier::RECIPIENT_OPTION, array(
             'sanitize_callback' => array($this, 'sanitize_alert_emails'),
             'default' => Sync_Notifier::DEFAULT_RECIPIENT,
@@ -152,6 +158,14 @@ class Admin_Settings {
             'dsn_woo_powerall_use_sale_price',
             __('Use Powerall Sale Price', 'dsn-woo-powerall'),
             array($this, 'render_use_sale_price_field'),
+            'dsn-woo-powerall',
+            'dsn_woo_powerall_main_section'
+        );
+
+        add_settings_field(
+            Product_Sync::IGNORE_STIHL_PROMOS_OPTION,
+            __('Ignore STIHL Promotions', 'dsn-woo-powerall'),
+            array($this, 'render_ignore_stihl_promotions_field'),
             'dsn-woo-powerall',
             'dsn_woo_powerall_main_section'
         );
@@ -280,6 +294,7 @@ class Admin_Settings {
         $promo_restore_applied = false;
         if (
             $this->is_fix_mode() &&
+            !Product_Sync::ignores_stihl_promotions() &&
             (isset($_POST['dsn_woo_powerall_promo_preview']) || isset($_POST['dsn_woo_powerall_promo_apply'])) &&
             check_admin_referer('dsn_woo_powerall_promo_restore', 'dsn_woo_powerall_promo_restore_nonce')
         ) {
@@ -482,6 +497,10 @@ class Admin_Settings {
         };
         ?>
         <h2><?php esc_html_e('Restore Syndified Promotion Prices', 'dsn-woo-powerall'); ?></h2>
+        <?php if (Product_Sync::ignores_stihl_promotions()) : ?>
+            <p><?php esc_html_e('Not available: the "Ignore STIHL Promotions" setting is on, so prices come from Powerall only.', 'dsn-woo-powerall'); ?></p>
+            <?php return; ?>
+        <?php endif; ?>
         <p><?php esc_html_e('Before version 1.2.16 the product sync could not find Syndified\'s product data, so it replaced promotion prices with the normal Powerall price and left the promotion dates behind. This puts back every promotion that is still running or starts later, using the promotion price and dates saved by Syndified, and clears sale dates left on products that have no sale price.', 'dsn-woo-powerall'); ?></p>
         <p><?php esc_html_e('Preview first: it lists what would change without changing anything.', 'dsn-woo-powerall'); ?></p>
         <form method="post" action="">
@@ -1474,6 +1493,27 @@ class Admin_Settings {
                <?php checked(1, $use_sale_price, true); ?>>
         <p class="description">
             <?php esc_html_e('Enable to use the sale price from Powerall CRM.', 'dsn-woo-powerall'); ?>
+        </p>
+        <?php
+    }
+
+    /**
+     * Render the ignore STIHL promotions field.
+     *
+     * @return void
+     */
+    public function render_ignore_stihl_promotions_field() {
+        $option = Product_Sync::IGNORE_STIHL_PROMOS_OPTION;
+        ?>
+        <input type="hidden" name="<?php echo esc_attr($option); ?>" value="0">
+        <input type="checkbox"
+               id="<?php echo esc_attr($option); ?>"
+               name="<?php echo esc_attr($option); ?>"
+               value="1"
+               <?php checked('1', get_option($option, '0')); ?>>
+        <p class="description">
+            <?php esc_html_e('Off (default): STIHL promotions set the sale price, and Powerall does not change the price of products with a STIHL promotion.', 'dsn-woo-powerall'); ?><br>
+            <?php esc_html_e('On: STIHL promotion prices are ignored. The regular price is the Powerall advice price (adviesprijs), or the sales price when no advice price is set. The Powerall promotion price (actieprijs) is shown as the sale price when it is above 0 and below the regular price. Prices change at the next product sync.', 'dsn-woo-powerall'); ?>
         </p>
         <?php
     }
