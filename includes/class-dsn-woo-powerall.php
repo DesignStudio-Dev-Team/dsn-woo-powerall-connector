@@ -76,10 +76,26 @@ class DSN_Woo_Powerall {
      * @return void
      */
     public function enqueue_admin_scripts($hook) {
-        $settings_hook = isset($this->admin_settings->settings_page_hook) ? $this->admin_settings->settings_page_hook : 'toplevel_page_dsn-woo-powerall';
-        $tools_hook    = isset($this->admin_settings->tools_page_hook) ? $this->admin_settings->tools_page_hook : '';
+        $settings_hook = $this->admin_settings->settings_page_hook;
+        $tools_hook    = $this->admin_settings->tools_page_hook;
+
+        if (in_array($hook, $this->admin_settings->get_page_hooks(), true)) {
+            wp_enqueue_style(
+                'dsn-powerall-admin',
+                plugins_url('../assets/css/admin.css', __FILE__),
+                array(),
+                DSN_WOO_POWERALL_VERSION
+            );
+        }
 
         if ($hook === $settings_hook) {
+            wp_enqueue_script(
+                'dsn-powerall-settings-tabs',
+                plugins_url('../assets/js/settings-tabs.js', __FILE__),
+                array(),
+                DSN_WOO_POWERALL_VERSION,
+                true
+            );
             wp_enqueue_style(
                 'dsn-location-picker',
                 plugins_url('../assets/css/location-picker.css', __FILE__),

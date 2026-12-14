@@ -22,6 +22,16 @@ class Admin_Settings {
     public $settings_page_hook = '';
     public $tools_page_hook = '';
     public $logs_page_hook = '';
+    public $overview_page_hook = '';
+    public $products_page_hook = '';
+    public $orders_page_hook = '';
+
+    /**
+     * Overview, Products and Orders screens.
+     *
+     * @var Admin_Dashboard
+     */
+    private $dashboard;
 
     /**
      * Constructor
@@ -30,6 +40,23 @@ class Admin_Settings {
         add_action('admin_init', array($this, 'register_settings'));
         add_action('update_option_' . Stock_Helper::EXCLUDED_WAREHOUSES_OPTION, array($this, 'recalculate_stock_after_exclusion_change'), 10, 2);
         $this->logger = new Logger();
+        $this->dashboard = new Admin_Dashboard();
+    }
+
+    /**
+     * All of this plugin's admin screen hook suffixes.
+     *
+     * @return string[]
+     */
+    public function get_page_hooks() {
+        return array_values(array_filter(array(
+            $this->overview_page_hook,
+            $this->products_page_hook,
+            $this->orders_page_hook,
+            $this->settings_page_hook,
+            $this->tools_page_hook,
+            $this->logs_page_hook,
+        )));
     }
 
     /**
@@ -38,41 +65,103 @@ class Admin_Settings {
      * @return void
      */
     public function add_admin_menu() {
-        $this->settings_page_hook = add_menu_page(
-            __('DSN Woo To Powerall', 'dsn-woo-powerall'),
-            __('DSN Woo To Powerall', 'dsn-woo-powerall'),
+        $this->overview_page_hook = add_menu_page(
+            __('PowerAll', 'dsn-woo-powerall'),
+            __('PowerAll', 'dsn-woo-powerall'),
             'manage_options',
-            'dsn-woo-powerall',
-            array($this, 'render_settings_page'),
+            Admin_Dashboard::PAGE_OVERVIEW,
+            array($this->dashboard, 'render_overview_page'),
             'dashicons-update',
             56
         );
 
         add_submenu_page(
-            'dsn-woo-powerall',
-            __('Settings', 'dsn-woo-powerall'),
+            Admin_Dashboard::PAGE_OVERVIEW,
+            __('PowerAll overview', 'dsn-woo-powerall'),
+            __('Overview', 'dsn-woo-powerall'),
+            'manage_options',
+            Admin_Dashboard::PAGE_OVERVIEW,
+            array($this->dashboard, 'render_overview_page')
+        );
+
+        $this->products_page_hook = add_submenu_page(
+            Admin_Dashboard::PAGE_OVERVIEW,
+            __('PowerAll products', 'dsn-woo-powerall'),
+            __('Products', 'dsn-woo-powerall'),
+            'manage_options',
+            Admin_Dashboard::PAGE_PRODUCTS,
+            array($this->dashboard, 'render_products_page')
+        );
+
+        $this->orders_page_hook = add_submenu_page(
+            Admin_Dashboard::PAGE_OVERVIEW,
+            __('PowerAll orders', 'dsn-woo-powerall'),
+            __('Orders', 'dsn-woo-powerall'),
+            'manage_options',
+            Admin_Dashboard::PAGE_ORDERS,
+            array($this->dashboard, 'render_orders_page')
+        );
+        add_action('load-' . $this->orders_page_hook, array($this->dashboard, 'handle_order_actions'));
+
+        $this->settings_page_hook = add_submenu_page(
+            Admin_Dashboard::PAGE_OVERVIEW,
+            __('PowerAll settings', 'dsn-woo-powerall'),
             __('Settings', 'dsn-woo-powerall'),
             'manage_options',
-            'dsn-woo-powerall',
+            Admin_Dashboard::PAGE_SETTINGS,
             array($this, 'render_settings_page')
         );
 
         $this->tools_page_hook = add_submenu_page(
-            'dsn-woo-powerall',
-            __('Tools', 'dsn-woo-powerall'),
-            __('Tools', 'dsn-woo-powerall'),
+            Admin_Dashboard::PAGE_OVERVIEW,
+            __('PowerAll advanced tools', 'dsn-woo-powerall'),
+            __('Advanced tools', 'dsn-woo-powerall'),
             'manage_options',
-            'dsn-woo-powerall-tools',
+            Admin_Dashboard::PAGE_TOOLS,
             array($this, 'render_tools_page')
         );
 
         $this->logs_page_hook = add_submenu_page(
-            'dsn-woo-powerall',
-            __('Logs', 'dsn-woo-powerall'),
-            __('Logs', 'dsn-woo-powerall'),
+            Admin_Dashboard::PAGE_OVERVIEW,
+            __('PowerAll technical log', 'dsn-woo-powerall'),
+            __('Technical log', 'dsn-woo-powerall'),
             'manage_options',
-            'dsn-woo-powerall-logs',
+            Admin_Dashboard::PAGE_LOGS,
             array($this, 'render_log_page')
+        );
+    }
+
+    /**
+     * Settings tabs: section ID => title and introduction.
+     *
+     * @return array<string, array{title:string,intro:string}>
+     */
+    private function get_settings_tabs() {
+        return array(
+            'prices' => array(
+                'title' => __('Prices', 'dsn-woo-powerall'),
+                'intro' => __('Choose where the prices in your shop come from.', 'dsn-woo-powerall'),
+            ),
+            'stock' => array(
+                'title' => __('Stock', 'dsn-woo-powerall'),
+                'intro' => __('Choose how the stock in your shop is calculated from PowerAll.', 'dsn-woo-powerall'),
+            ),
+            'display' => array(
+                'title' => __('Product pages', 'dsn-woo-powerall'),
+                'intro' => __('Choose whether customers see stock information on product pages.', 'dsn-woo-powerall'),
+            ),
+            'alerts' => array(
+                'title' => __('Email alerts', 'dsn-woo-powerall'),
+                'intro' => __('Choose who is told when something needs attention.', 'dsn-woo-powerall'),
+            ),
+            'connection' => array(
+                'title' => __('Connection', 'dsn-woo-powerall'),
+                'intro' => __('The details the shop uses to connect to PowerAll. You get these from PowerAll; you normally only enter them once.', 'dsn-woo-powerall'),
+            ),
+            'advanced' => array(
+                'title' => __('Advanced', 'dsn-woo-powerall'),
+                'intro' => __('Technical settings for the product update. Only change these if your developer asks you to.', 'dsn-woo-powerall'),
+            ),
         );
     }
 
@@ -84,7 +173,6 @@ class Admin_Settings {
     public function register_settings() {
         register_setting('dsn_woo_powerall_settings', 'dsn_woo_powerall_tenant_name');
         register_setting('dsn_woo_powerall_settings', 'dsn_woo_powerall_token');
-        register_setting('dsn_woo_powerall_settings', 'dsn_woo_powerall_sync_frequency');
         register_setting('dsn_woo_powerall_settings', 'dsn_woo_powerall_use_sale_price');
         register_setting('dsn_woo_powerall_settings', Product_Sync::IGNORE_STIHL_PROMOS_OPTION, array(
             'sanitize_callback' => function ($value) {
@@ -123,116 +211,27 @@ class Admin_Settings {
             'default' => Product_Sync::DEFAULT_BATCH_DELAY,
         ));
 
-        add_settings_section(
-            'dsn_woo_powerall_main_section',
-            __('API Settings', 'dsn-woo-powerall'),
-            array($this, 'render_section_info'),
-            'dsn-woo-powerall'
-        );
+        foreach ($this->get_settings_tabs() as $section => $tab) {
+            add_settings_section($section, $tab['title'], '__return_null', 'dsn-woo-powerall');
+        }
 
-        add_settings_field(
-            'dsn_woo_powerall_tenant_name',
-            __('Tenant Name', 'dsn-woo-powerall'),
-            array($this, 'render_tenant_name_field'),
-            'dsn-woo-powerall',
-            'dsn_woo_powerall_main_section'
+        $fields = array(
+            array('dsn_woo_powerall_use_sale_price', __('Prices from PowerAll', 'dsn-woo-powerall'), 'render_use_sale_price_field', 'prices'),
+            array(Product_Sync::IGNORE_STIHL_PROMOS_OPTION, __('Who sets sale prices?', 'dsn-woo-powerall'), 'render_ignore_stihl_promotions_field', 'prices'),
+            array('dsn_woo_powerall_stock_tracking_mode', __('Stock figure to use', 'dsn-woo-powerall'), 'render_stock_tracking_mode_field', 'stock'),
+            array(Stock_Helper::EXCLUDED_WAREHOUSES_OPTION, __('Warehouses to leave out', 'dsn-woo-powerall'), 'render_warehouse_inclusion_field', 'stock'),
+            array('dsn_woo_powerall_frontend_stock_enabled', __('Show stock', 'dsn-woo-powerall'), 'render_frontend_stock_enabled_field', 'display'),
+            array('dsn_woo_powerall_frontend_stock_display', __('How to show it', 'dsn-woo-powerall'), 'render_frontend_stock_display_field', 'display'),
+            array('dsn_woo_powerall_frontend_stock_position', __('Where to show it', 'dsn-woo-powerall'), 'render_frontend_stock_position_field', 'display'),
+            array(Sync_Notifier::RECIPIENT_OPTION, __('Send alerts to', 'dsn-woo-powerall'), 'render_alert_email_field', 'alerts'),
+            array('dsn_woo_powerall_tenant_name', __('PowerAll company name', 'dsn-woo-powerall'), 'render_tenant_name_field', 'connection'),
+            array('dsn_woo_powerall_token', __('PowerAll access key', 'dsn-woo-powerall'), 'render_token_field', 'connection'),
+            array('dsn_woo_powerall_sync_batch_size', __('Products per batch', 'dsn-woo-powerall'), 'render_sync_batch_size_field', 'advanced'),
+            array('dsn_woo_powerall_sync_batch_delay', __('Pause between batches', 'dsn-woo-powerall'), 'render_sync_batch_delay_field', 'advanced'),
         );
-
-        add_settings_field(
-            'dsn_woo_powerall_token',
-            __('API Token', 'dsn-woo-powerall'),
-            array($this, 'render_token_field'),
-            'dsn-woo-powerall',
-            'dsn_woo_powerall_main_section'
-        );
-
-        add_settings_field(
-            'dsn_woo_powerall_sync_frequency',
-            __('Sync Frequency', 'dsn-woo-powerall'),
-            array($this, 'render_sync_frequency_field'),
-            'dsn-woo-powerall',
-            'dsn_woo_powerall_main_section'
-        );
-
-        add_settings_field(
-            'dsn_woo_powerall_use_sale_price',
-            __('Use Powerall Sale Price', 'dsn-woo-powerall'),
-            array($this, 'render_use_sale_price_field'),
-            'dsn-woo-powerall',
-            'dsn_woo_powerall_main_section'
-        );
-
-        add_settings_field(
-            Product_Sync::IGNORE_STIHL_PROMOS_OPTION,
-            __('Ignore STIHL Promotions', 'dsn-woo-powerall'),
-            array($this, 'render_ignore_stihl_promotions_field'),
-            'dsn-woo-powerall',
-            'dsn_woo_powerall_main_section'
-        );
-
-        add_settings_field(
-            Sync_Notifier::RECIPIENT_OPTION,
-            __('Alert Email', 'dsn-woo-powerall'),
-            array($this, 'render_alert_email_field'),
-            'dsn-woo-powerall',
-            'dsn_woo_powerall_main_section'
-        );
-
-        add_settings_field(
-            'dsn_woo_powerall_stock_tracking_mode',
-            __('Stock Tracking Mode', 'dsn-woo-powerall'),
-            array($this, 'render_stock_tracking_mode_field'),
-            'dsn-woo-powerall',
-            'dsn_woo_powerall_main_section'
-        );
-
-        add_settings_field(
-            Stock_Helper::EXCLUDED_WAREHOUSES_OPTION,
-            __('Locations to Ignore', 'dsn-woo-powerall'),
-            array($this, 'render_warehouse_inclusion_field'),
-            'dsn-woo-powerall',
-            'dsn_woo_powerall_main_section'
-        );
-
-        add_settings_field(
-            'dsn_woo_powerall_frontend_stock_enabled',
-            __('Show Stock on Frontend', 'dsn-woo-powerall'),
-            array($this, 'render_frontend_stock_enabled_field'),
-            'dsn-woo-powerall',
-            'dsn_woo_powerall_main_section'
-        );
-
-        add_settings_field(
-            'dsn_woo_powerall_frontend_stock_display',
-            __('Frontend Stock Display Mode', 'dsn-woo-powerall'),
-            array($this, 'render_frontend_stock_display_field'),
-            'dsn-woo-powerall',
-            'dsn_woo_powerall_main_section'
-        );
-
-        add_settings_field(
-            'dsn_woo_powerall_frontend_stock_position',
-            __('Auto Display Position', 'dsn-woo-powerall'),
-            array($this, 'render_frontend_stock_position_field'),
-            'dsn-woo-powerall',
-            'dsn_woo_powerall_main_section'
-        );
-
-        add_settings_field(
-            'dsn_woo_powerall_sync_batch_size',
-            __('Sync Batch Size', 'dsn-woo-powerall'),
-            array($this, 'render_sync_batch_size_field'),
-            'dsn-woo-powerall',
-            'dsn_woo_powerall_main_section'
-        );
-
-        add_settings_field(
-            'dsn_woo_powerall_sync_batch_delay',
-            __('Delay Between Batches', 'dsn-woo-powerall'),
-            array($this, 'render_sync_batch_delay_field'),
-            'dsn-woo-powerall',
-            'dsn_woo_powerall_main_section'
-        );
+        foreach ($fields as $field) {
+            add_settings_field($field[0], $field[1], array($this, $field[2]), 'dsn-woo-powerall', $field[3], array('label_for' => $field[0]));
+        }
     }
 
     /**
@@ -254,20 +253,50 @@ class Admin_Settings {
             );
         }
 
-        settings_errors('dsn_woo_powerall_messages');
+        $tabs = $this->get_settings_tabs();
         ?>
-        <div class="wrap">
-            <h1><?php esc_html_e('DSN Woo To Powerall — Settings', 'dsn-woo-powerall'); ?></h1>
-            <?php $this->render_nav_tabs('settings'); ?>
-            <form action="options.php" method="post">
-                <?php
-                settings_fields('dsn_woo_powerall_settings');
-                do_settings_sections('dsn-woo-powerall');
-                submit_button(__('Save Settings', 'dsn-woo-powerall'));
-                ?>
+        <div class="wrap dsnp">
+            <?php Admin_Dashboard::render_header(Admin_Dashboard::PAGE_SETTINGS, __('Settings', 'dsn-woo-powerall')); ?>
+            <?php settings_errors('dsn_woo_powerall_messages'); ?>
+            <form action="options.php" method="post" class="dsnp-settings">
+                <?php settings_fields('dsn_woo_powerall_settings'); ?>
+                <div class="dsnp-tabs" role="tablist">
+                    <?php foreach ($tabs as $id => $tab) : ?>
+                        <a href="#<?php echo esc_attr($id); ?>" class="dsnp-tabs__tab" role="tab" data-tab="<?php echo esc_attr($id); ?>"><?php echo esc_html($tab['title']); ?></a>
+                    <?php endforeach; ?>
+                </div>
+                <?php foreach ($tabs as $id => $tab) : ?>
+                    <section class="dsnp-tabpanel dsnp-panel" id="dsnp-tab-<?php echo esc_attr($id); ?>" data-tab="<?php echo esc_attr($id); ?>" role="tabpanel">
+                        <h2><?php echo esc_html($tab['title']); ?></h2>
+                        <p class="dsnp-intro"><?php echo esc_html($tab['intro']); ?></p>
+                        <?php if ($id === 'connection') {
+                            $this->render_connection_status();
+                        } ?>
+                        <table class="form-table" role="presentation">
+                            <?php do_settings_fields('dsn-woo-powerall', $id); ?>
+                        </table>
+                    </section>
+                <?php endforeach; ?>
+                <?php submit_button(__('Save settings', 'dsn-woo-powerall')); ?>
             </form>
         </div>
         <?php
+    }
+
+    /**
+     * Whether connection details are filled in, with a link to test them.
+     *
+     * @return void
+     */
+    private function render_connection_status() {
+        $connected = get_option('dsn_woo_powerall_tenant_name') && get_option('dsn_woo_powerall_token');
+        ?>
+        <p class="dsnp-badge dsnp-badge--<?php echo $connected ? 'good' : 'bad'; ?>">
+            <?php echo $connected ? esc_html__('Connection details entered', 'dsn-woo-powerall') : esc_html__('Not connected', 'dsn-woo-powerall'); ?>
+        </p>
+        <?php if ($connected) : ?>
+            <p><a href="<?php echo esc_url(Admin_Dashboard::url(Admin_Dashboard::PAGE_TOOLS)); ?>#test-connection"><?php esc_html_e('Test the connection', 'dsn-woo-powerall'); ?></a></p>
+        <?php endif;
     }
 
     /**
@@ -403,9 +432,9 @@ class Admin_Settings {
         }
 
         ?>
-        <div class="wrap">
-            <h1><?php esc_html_e('DSN Woo To Powerall — Tools', 'dsn-woo-powerall'); ?></h1>
-            <?php $this->render_nav_tabs('tools'); ?>
+        <div class="wrap dsnp">
+            <?php Admin_Dashboard::render_header(Admin_Dashboard::PAGE_TOOLS, __('Advanced tools', 'dsn-woo-powerall')); ?>
+            <p class="dsnp-intro"><?php esc_html_e('Tools for checking and repairing the connection with PowerAll. You do not need these for everyday use.', 'dsn-woo-powerall'); ?></p>
 
             <?php if ($this->is_fix_mode()) : ?>
                 <?php $this->render_promo_restore_section($promo_restore, $promo_restore_applied); ?>
@@ -431,7 +460,7 @@ class Admin_Settings {
 
             <hr>
 
-            <h2><?php esc_html_e('Test Connection', 'dsn-woo-powerall'); ?></h2>
+            <h2 id="test-connection"><?php esc_html_e('Test Connection', 'dsn-woo-powerall'); ?></h2>
             <p><?php esc_html_e('Run tests to verify the connection with Powerall CRM.', 'dsn-woo-powerall'); ?></p>
             <form method="post" action="">
                 <?php wp_nonce_field('dsn_woo_powerall_run_tests'); ?>
@@ -1212,10 +1241,9 @@ class Admin_Settings {
 
         settings_errors('dsn_woo_powerall_messages');
         ?>
-        <div class="wrap">
-            <h1><?php esc_html_e('DSN Woo To Powerall — Logs', 'dsn-woo-powerall'); ?></h1>
-            <?php $this->render_nav_tabs('logs'); ?>
-            <p><?php esc_html_e('View the latest API requests and responses.', 'dsn-woo-powerall'); ?></p>
+        <div class="wrap dsnp">
+            <?php Admin_Dashboard::render_header(Admin_Dashboard::PAGE_LOGS, __('Technical log', 'dsn-woo-powerall')); ?>
+            <p class="dsnp-intro"><?php esc_html_e('Every request to and answer from PowerAll, for your developer. For a readable summary, see Recent activity on the Overview.', 'dsn-woo-powerall'); ?></p>
 
             <?php $this->render_daily_sync_cron_status(); ?>
 
@@ -1412,135 +1440,92 @@ class Admin_Settings {
         return add_query_arg(array('page' => 'dsn-woo-powerall-logs'), admin_url('admin.php'));
     }
 
-    /**
-     * Render section info.
-     *
-     * @return void
-     */
-    public function render_section_info() {
-        echo '<p>' . esc_html__('Configure your Powerall CRM API settings below. You can find these settings in your Powerall CRM account.', 'dsn-woo-powerall') . '</p>';
-    }
 
     /**
-     * Render tenant name field.
-     *
      * @return void
      */
     public function render_tenant_name_field() {
-        $tenant_name = get_option('dsn_woo_powerall_tenant_name');
         ?>
-        <input type="text"
-               id="dsn_woo_powerall_tenant_name"
-               name="dsn_woo_powerall_tenant_name"
-               value="<?php echo esc_attr($tenant_name); ?>"
-               class="regular-text">
-        <p class="description">
-            <?php esc_html_e('Enter your Powerall CRM tenant name. This is your organization identifier in Powerall CRM.', 'dsn-woo-powerall'); ?>
-        </p>
+        <input type="text" id="dsn_woo_powerall_tenant_name" name="dsn_woo_powerall_tenant_name"
+               value="<?php echo esc_attr(get_option('dsn_woo_powerall_tenant_name')); ?>" class="regular-text" autocomplete="off">
+        <p class="description"><?php esc_html_e('Your company\'s name in PowerAll (the "tenant"), exactly as PowerAll gave it to you.', 'dsn-woo-powerall'); ?></p>
         <?php
     }
 
     /**
-     * Render token field.
-     *
      * @return void
      */
     public function render_token_field() {
-        $token = get_option('dsn_woo_powerall_token');
         ?>
-        <input type="password"
-               id="dsn_woo_powerall_token"
-               name="dsn_woo_powerall_token"
-               value="<?php echo esc_attr($token); ?>"
-               class="regular-text">
-        <p class="description">
-            <?php esc_html_e('Enter your Powerall CRM API token. You can generate this in your Powerall CRM account settings.', 'dsn-woo-powerall'); ?>
-        </p>
+        <input type="password" id="dsn_woo_powerall_token" name="dsn_woo_powerall_token"
+               value="<?php echo esc_attr(get_option('dsn_woo_powerall_token')); ?>" class="regular-text" autocomplete="new-password">
+        <p class="description"><?php esc_html_e('The access key (API token) PowerAll created for your web shop. It is hidden for safety.', 'dsn-woo-powerall'); ?></p>
         <?php
     }
 
-    /**
-     * Render sync frequency field.
-     *
-     * @return void
-     */
-    public function render_sync_frequency_field() {
-        $sync_frequency = get_option('dsn_woo_powerall_sync_frequency', 'daily');
-        ?>
-        <select id="dsn_woo_powerall_sync_frequency" name="dsn_woo_powerall_sync_frequency">
-            <option value="hourly" <?php selected($sync_frequency, 'hourly'); ?>><?php esc_html_e('Hourly', 'dsn-woo-powerall'); ?></option>
-            <option value="twicedaily" <?php selected($sync_frequency, 'twicedaily'); ?>><?php esc_html_e('Twice Daily', 'dsn-woo-powerall'); ?></option>
-            <option value="daily" <?php selected($sync_frequency, 'daily'); ?>><?php esc_html_e('Daily', 'dsn-woo-powerall'); ?></option>
-        </select>
-        <p class="description">
-            <?php esc_html_e('How often should the plugin sync products with Powerall CRM?', 'dsn-woo-powerall'); ?>
-        </p>
-        <?php
-    }
 
     /**
-     * Render use sale price field.
-     *
      * @return void
      */
     public function render_use_sale_price_field() {
-        $use_sale_price = get_option('dsn_woo_powerall_use_sale_price', '1');
         ?>
-        <input type="checkbox"
-               id="dsn_woo_powerall_use_sale_price"
-               name="dsn_woo_powerall_use_sale_price"
-               value="1"
-               <?php checked(1, $use_sale_price, true); ?>>
-        <p class="description">
-            <?php esc_html_e('Enable to use the sale price from Powerall CRM.', 'dsn-woo-powerall'); ?>
-        </p>
+        <label>
+            <input type="checkbox" id="dsn_woo_powerall_use_sale_price" name="dsn_woo_powerall_use_sale_price" value="1"
+                   <?php checked(1, get_option('dsn_woo_powerall_use_sale_price', '1')); ?>>
+            <?php esc_html_e('Update shop prices from PowerAll every night', 'dsn-woo-powerall'); ?>
+        </label>
+        <p class="description"><?php esc_html_e('Turn this off only if you want to set every price yourself in WooCommerce. Stock is always updated.', 'dsn-woo-powerall'); ?></p>
         <?php
     }
 
     /**
-     * Render the ignore STIHL promotions field.
-     *
      * @return void
      */
     public function render_ignore_stihl_promotions_field() {
         $option = Product_Sync::IGNORE_STIHL_PROMOS_OPTION;
+        $value = get_option($option, '0') === '1' ? '1' : '0';
+        $choices = array(
+            '0' => array(
+                'title' => __('STIHL promotions', 'dsn-woo-powerall'),
+                'text' => __('When STIHL runs a promotion, the shop shows the STIHL promotion price until the promotion ends. PowerAll does not change the price of those products while the promotion runs. All other prices come from PowerAll.', 'dsn-woo-powerall'),
+            ),
+            '1' => array(
+                'title' => __('Me, in PowerAll', 'dsn-woo-powerall'),
+                'text' => __('STIHL promotions are ignored. The normal price is the advice price (adviesprijs) in PowerAll, or the sales price (verkoopprijs) if there is no advice price. To put a product on sale, enter a promotion price (actieprijs) in PowerAll that is lower than the normal price; set it back to 0 to end the sale.', 'dsn-woo-powerall'),
+            ),
+        );
         ?>
-        <input type="hidden" name="<?php echo esc_attr($option); ?>" value="0">
-        <input type="checkbox"
-               id="<?php echo esc_attr($option); ?>"
-               name="<?php echo esc_attr($option); ?>"
-               value="1"
-               <?php checked('1', get_option($option, '0')); ?>>
-        <p class="description">
-            <?php esc_html_e('Off (default): STIHL promotions set the sale price, and Powerall does not change the price of products with a STIHL promotion.', 'dsn-woo-powerall'); ?><br>
-            <?php esc_html_e('On: STIHL promotion prices are ignored. The regular price is the Powerall advice price (adviesprijs), or the sales price when no advice price is set. The Powerall promotion price (actieprijs) is shown as the sale price when it is above 0 and below the regular price. Prices change at the next product sync.', 'dsn-woo-powerall'); ?>
-        </p>
+        <fieldset class="dsnp-choices" id="<?php echo esc_attr($option); ?>">
+            <legend class="screen-reader-text"><?php esc_html_e('Who sets sale prices?', 'dsn-woo-powerall'); ?></legend>
+            <?php foreach ($choices as $choice => $info) : ?>
+                <label class="dsnp-choice">
+                    <input type="radio" name="<?php echo esc_attr($option); ?>" value="<?php echo esc_attr($choice); ?>" <?php checked($value, (string) $choice); ?>>
+                    <span>
+                        <strong><?php echo esc_html($info['title']); ?></strong>
+                        <span class="dsnp-choice__text"><?php echo esc_html($info['text']); ?></span>
+                    </span>
+                </label>
+            <?php endforeach; ?>
+        </fieldset>
+        <p class="description"><?php esc_html_e('Prices in the shop change at the next product update: every night, or straight away with "Update now" on the Overview.', 'dsn-woo-powerall'); ?></p>
         <?php
     }
 
     /**
-     * Render alert email field.
-     *
      * @return void
      */
     public function render_alert_email_field() {
-        $emails = get_option(Sync_Notifier::RECIPIENT_OPTION, Sync_Notifier::DEFAULT_RECIPIENT);
         ?>
-        <input type="text"
-               class="regular-text"
-               id="<?php echo esc_attr(Sync_Notifier::RECIPIENT_OPTION); ?>"
-               name="<?php echo esc_attr(Sync_Notifier::RECIPIENT_OPTION); ?>"
-               value="<?php echo esc_attr($emails); ?>"
+        <input type="text" class="regular-text" id="<?php echo esc_attr(Sync_Notifier::RECIPIENT_OPTION); ?>" name="<?php echo esc_attr(Sync_Notifier::RECIPIENT_OPTION); ?>"
+               value="<?php echo esc_attr(get_option(Sync_Notifier::RECIPIENT_OPTION, Sync_Notifier::DEFAULT_RECIPIENT)); ?>"
                placeholder="<?php echo esc_attr(Sync_Notifier::DEFAULT_RECIPIENT); ?>">
-        <p class="description">
-            <?php
+        <p class="description"><?php
             echo esc_html(sprintf(
                 /* translators: %s: default email address */
-                __('Receives an alert when a paid order does not reach Powerall, and the daily sync report when prices changed or the sync had errors. Separate several addresses with commas. Left empty, alerts go to %s.', 'dsn-woo-powerall'),
+                __('These addresses get an email when a paid order does not reach PowerAll, and a daily summary when prices changed or the product update had problems. Separate several addresses with commas. If empty, emails go to %s.', 'dsn-woo-powerall'),
                 Sync_Notifier::DEFAULT_RECIPIENT
             ));
-            ?>
-        </p>
+        ?></p>
         <?php
     }
 
@@ -1566,8 +1551,6 @@ class Admin_Settings {
     }
 
     /**
-     * Render stock tracking mode field.
-     *
      * @return void
      */
     public function render_stock_tracking_mode_field() {
@@ -1578,121 +1561,78 @@ class Admin_Settings {
                 <option value="<?php echo esc_attr($mode_key); ?>" <?php selected($stock_mode, $mode_key); ?>><?php echo esc_html($label); ?></option>
             <?php endforeach; ?>
         </select>
-        <p class="description">
-            <?php esc_html_e('Choose which stock type from Powerall to use for WooCommerce inventory. The default behavior sums FreeStock across every Powerall location.', 'dsn-woo-powerall'); ?>
-        </p>
+        <p class="description"><?php esc_html_e('Which stock number from PowerAll the shop uses, added up over all warehouses. If you are not sure, keep "Free stock".', 'dsn-woo-powerall'); ?></p>
         <?php
     }
 
     /**
-     * Render sync batch size field.
-     *
      * @return void
      */
     public function render_sync_batch_size_field() {
-        $batch_size = Product_Sync::get_batch_size();
         ?>
-        <input type="number"
-               id="dsn_woo_powerall_sync_batch_size"
-               name="dsn_woo_powerall_sync_batch_size"
-               value="<?php echo esc_attr($batch_size); ?>"
-               class="small-text"
-               min="1"
-               max="200"
-               step="1">
-        <p class="description">
-            <?php esc_html_e('How many Powerall products should be processed per request. Lower this if your hosting is timing out.', 'dsn-woo-powerall'); ?>
-        </p>
+        <input type="number" id="dsn_woo_powerall_sync_batch_size" name="dsn_woo_powerall_sync_batch_size"
+               value="<?php echo esc_attr(Product_Sync::get_batch_size()); ?>" class="small-text" min="1" max="200" step="1">
+        <p class="description"><?php esc_html_e('How many products are updated in one go. Lower this if the update stops halfway on slow hosting.', 'dsn-woo-powerall'); ?></p>
         <?php
     }
 
     /**
-     * Render sync batch delay field.
-     *
      * @return void
      */
     public function render_sync_batch_delay_field() {
-        $delay_seconds = Product_Sync::get_batch_delay_seconds();
         ?>
-        <input type="number"
-               id="dsn_woo_powerall_sync_batch_delay"
-               name="dsn_woo_powerall_sync_batch_delay"
-               value="<?php echo esc_attr($delay_seconds); ?>"
-               class="small-text"
-               min="0"
-               max="30"
-               step="1">
-        <p class="description">
-            <?php esc_html_e('Pause this many seconds between batches. This is used for both manual progress syncs and the standard sync loop.', 'dsn-woo-powerall'); ?>
-        </p>
+        <input type="number" id="dsn_woo_powerall_sync_batch_delay" name="dsn_woo_powerall_sync_batch_delay"
+               value="<?php echo esc_attr(Product_Sync::get_batch_delay_seconds()); ?>" class="small-text" min="0" max="30" step="1">
+        <?php esc_html_e('seconds', 'dsn-woo-powerall'); ?>
+        <p class="description"><?php esc_html_e('Rest between batches, to keep the website fast while products are updated.', 'dsn-woo-powerall'); ?></p>
         <?php
     }
 
     /**
-     * Render frontend stock enabled toggle field.
-     *
      * @return void
      */
     public function render_frontend_stock_enabled_field() {
-        $enabled = get_option('dsn_woo_powerall_frontend_stock_enabled', '');
         ?>
-        <input type="checkbox"
-               id="dsn_woo_powerall_frontend_stock_enabled"
-               name="dsn_woo_powerall_frontend_stock_enabled"
-               value="1"
-               <?php checked(1, $enabled); ?>>
-        <p class="description">
-            <?php esc_html_e('Enable the [dsn_powerall_stock] shortcode and load its assets on the frontend.', 'dsn-woo-powerall'); ?>
-        </p>
+        <label>
+            <input type="checkbox" id="dsn_woo_powerall_frontend_stock_enabled" name="dsn_woo_powerall_frontend_stock_enabled" value="1"
+                   <?php checked(1, get_option('dsn_woo_powerall_frontend_stock_enabled', '')); ?>>
+            <?php esc_html_e('Show customers the PowerAll stock on product pages', 'dsn-woo-powerall'); ?>
+        </label>
+        <p class="description"><?php esc_html_e('The two settings below choose how and where it is shown.', 'dsn-woo-powerall'); ?></p>
         <?php
     }
 
     /**
-     * Render frontend stock display mode field.
-     *
      * @return void
      */
     public function render_frontend_stock_display_field() {
         $mode = get_option('dsn_woo_powerall_frontend_stock_display', 'combined');
         ?>
         <select id="dsn_woo_powerall_frontend_stock_display" name="dsn_woo_powerall_frontend_stock_display">
-            <option value="combined" <?php selected($mode, 'combined'); ?>>
-                <?php esc_html_e('Combined (single total)', 'dsn-woo-powerall'); ?>
-            </option>
-            <option value="per_warehouse" <?php selected($mode, 'per_warehouse'); ?>>
-                <?php esc_html_e('Per warehouse (list with location names)', 'dsn-woo-powerall'); ?>
-            </option>
+            <option value="combined" <?php selected($mode, 'combined'); ?>><?php esc_html_e('One total for all warehouses', 'dsn-woo-powerall'); ?></option>
+            <option value="per_warehouse" <?php selected($mode, 'per_warehouse'); ?>><?php esc_html_e('Per warehouse, with the warehouse names', 'dsn-woo-powerall'); ?></option>
         </select>
-        <p class="description">
-            <?php esc_html_e('Combined shows the total stock number. Per warehouse lists each Powerall location individually — if there are more than 3 locations a "Show more" link will open a modal with all of them.', 'dsn-woo-powerall'); ?>
-        </p>
+        <p class="description"><?php esc_html_e('With more than 3 warehouses, customers see the first 3 and a "Show more" link.', 'dsn-woo-powerall'); ?></p>
         <?php
     }
 
     /**
-     * Render auto display position field.
-     *
      * @return void
      */
     public function render_frontend_stock_position_field() {
         $position = get_option('dsn_woo_powerall_frontend_stock_position', 'disabled');
         $options  = array(
-            'disabled'           => __('Disabled (shortcode only)', 'dsn-woo-powerall'),
             'below_title'        => __('Below the product title', 'dsn-woo-powerall'),
-            'after_price'        => __('After the price', 'dsn-woo-powerall'),
-            'before_add_to_cart' => __('Before the Add to Cart button', 'dsn-woo-powerall'),
+            'after_price'        => __('Below the price', 'dsn-woo-powerall'),
+            'before_add_to_cart' => __('Above the "Add to cart" button', 'dsn-woo-powerall'),
+            'disabled'           => __('Only where the [dsn_powerall_stock] shortcode is placed', 'dsn-woo-powerall'),
         );
         ?>
         <select id="dsn_woo_powerall_frontend_stock_position" name="dsn_woo_powerall_frontend_stock_position">
             <?php foreach ($options as $value => $label) : ?>
-            <option value="<?php echo esc_attr($value); ?>" <?php selected($position, $value); ?>>
-                <?php echo esc_html($label); ?>
-            </option>
+                <option value="<?php echo esc_attr($value); ?>" <?php selected($position, $value); ?>><?php echo esc_html($label); ?></option>
             <?php endforeach; ?>
         </select>
-        <p class="description">
-            <?php esc_html_e('Automatically inject the stock widget into single product pages at the chosen position. Select "Disabled" to rely solely on the [dsn_powerall_stock] shortcode.', 'dsn-woo-powerall'); ?>
-        </p>
         <?php
     }
 
@@ -1709,7 +1649,7 @@ class Admin_Settings {
         ?>
         <input type="hidden" name="<?php echo esc_attr($option); ?>[__present]" value="1">
         <?php if (empty($known)) : ?>
-            <p><em><?php esc_html_e('No warehouse locations discovered yet. Run a sync or click "Refresh warehouse list" below to scan existing product data.', 'dsn-woo-powerall'); ?></em></p>
+            <p><em><?php esc_html_e('No warehouses found yet. They appear here after the first product update.', 'dsn-woo-powerall'); ?></em></p>
         <?php else : ?>
             <div class="dsn-picker" id="dsn-excluded-warehouses-picker">
                 <select id="dsn-excluded-warehouses"
@@ -1726,7 +1666,7 @@ class Admin_Settings {
             </div>
         <?php endif; ?>
         <p class="description">
-            <?php esc_html_e('Select the Powerall locations you want to ignore. Selected locations are removed from the WooCommerce stock total and hidden on the per-warehouse frontend display. Locations are identified by their Powerall Description. Use the "Refresh warehouse list" button below to rescan after new locations appear.', 'dsn-woo-powerall'); ?>
+            <?php esc_html_e('Stock in these warehouses is not counted in the shop and not shown to customers. New warehouses appear here after the next product update.', 'dsn-woo-powerall'); ?>
         </p>
         <?php
     }
@@ -1836,9 +1776,8 @@ class Admin_Settings {
     private function render_sync_progress_page() {
         $auto_start = isset($_GET['start']) ? '1' : '0';
         ?>
-        <div class="wrap">
-            <h1><?php esc_html_e('Product Sync Progress', 'dsn-woo-powerall'); ?></h1>
-            <?php $this->render_nav_tabs('tools'); ?>
+        <div class="wrap dsnp">
+            <?php Admin_Dashboard::render_header(Admin_Dashboard::PAGE_TOOLS, __('Update products from PowerAll', 'dsn-woo-powerall')); ?>
             <p><?php echo esc_html(sprintf(__('Products are processed in batches of %1$d with a %2$d second pause between batches to reduce timeout risk.', 'dsn-woo-powerall'), Product_Sync::get_batch_size(), Product_Sync::get_batch_delay_seconds())); ?></p>
 
             <div id="dsn-woo-powerall-sync-app" data-auto-start="<?php echo esc_attr($auto_start); ?>" style="max-width: 920px;">
@@ -2062,7 +2001,7 @@ class Admin_Settings {
      * @return string
      */
     private function get_settings_page_url() {
-        return admin_url('admin.php?page=dsn-woo-powerall');
+        return Admin_Dashboard::url(Admin_Dashboard::PAGE_SETTINGS);
     }
 
     /**
@@ -2091,40 +2030,6 @@ class Admin_Settings {
      */
     private function get_tools_page_url() {
         return add_query_arg(array('page' => 'dsn-woo-powerall-tools'), admin_url('admin.php'));
-    }
-
-    /**
-     * Render the WP-style nav tab bar shared across the plugin's admin screens.
-     *
-     * @param string $active One of: settings, tools, logs.
-     * @return void
-     */
-    private function render_nav_tabs($active) {
-        $tabs = array(
-            'settings' => array(
-                'label' => __('Settings', 'dsn-woo-powerall'),
-                'url'   => $this->get_settings_page_url(),
-            ),
-            'tools'    => array(
-                'label' => __('Tools', 'dsn-woo-powerall'),
-                'url'   => $this->get_tools_page_url(),
-            ),
-            'logs'     => array(
-                'label' => __('Logs', 'dsn-woo-powerall'),
-                'url'   => $this->get_log_page_url(),
-            ),
-        );
-        ?>
-        <h2 class="nav-tab-wrapper">
-            <?php foreach ($tabs as $key => $tab) :
-                $classes = 'nav-tab' . ($active === $key ? ' nav-tab-active' : '');
-                ?>
-                <a href="<?php echo esc_url($tab['url']); ?>" class="<?php echo esc_attr($classes); ?>">
-                    <?php echo esc_html($tab['label']); ?>
-                </a>
-            <?php endforeach; ?>
-        </h2>
-        <?php
     }
 
     /**

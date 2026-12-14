@@ -17,6 +17,24 @@ class Product_Sync {
     public const IGNORE_STIHL_PROMOS_OPTION = 'dsn_woo_powerall_ignore_stihl_promotions';
 
     /**
+     * Powerall keeps prices excluding VAT rounded to cents (1099 / 1.21 = 908.26),
+     * so adding VAT back can land a cent off the real price (908.26 * 1.21 =
+     * 1098.99). Prices this close are the same price, never a sale.
+     */
+    public const PRICE_ROUNDING_TOLERANCE = 0.02;
+
+    /**
+     * Whether two prices differ only by VAT rounding.
+     *
+     * @param mixed $a
+     * @param mixed $b
+     * @return bool
+     */
+    public static function is_rounding_difference($a, $b) {
+        return is_numeric($a) && is_numeric($b) && abs(floatval($a) - floatval($b)) <= self::PRICE_ROUNDING_TOLERANCE + 0.0001;
+    }
+
+    /**
      * Whether the shop prices products from Powerall only, ignoring STIHL promotions.
      *
      * @return bool
@@ -527,8 +545,8 @@ class Product_Sync {
 
         $old_stock = $product->get_stock_quantity();
         $old_stock_status = $product->get_stock_status();
-        $old_price = $product->get_sale_price();
-        $old_regular_price = (string) $product->get_regular_price();
+        $old_price = $product->get_sale_price('edit');
+        $old_regular_price = (string) $product->get_regular_price('edit');
         $new_price = $old_price;
         $price_changed = false;
         $manage_stock_changed = !$product->managing_stock();
@@ -544,6 +562,9 @@ class Product_Sync {
 
             if ($price_changed && $this->sync_report) {
                 $this->sync_report->record_price_change($product, $sku, $old_regular_price, (string) $old_price);
+            }
+            if ($price_changed) {
+                Activity_Log::add_price_change($product, $old_regular_price, (string) $old_price);
             }
         } elseif ($use_powerall_price) {
             // Use PromotionalPrice when present and non-zero, otherwise fall back to SalesPrice.
@@ -598,11 +619,25 @@ class Product_Sync {
             if (!$has_console_promo && $new_price !== '' && $new_price !== null) {
                 $old_price_num = $old_price !== '' && $old_price !== null ? floatval($old_price) : null;
                 $new_price_num = floatval($new_price);
-                if ($old_price_num === null || abs($old_price_num - $new_price_num) >= 0.0001) {
+                if (self::is_rounding_difference($old_regular_price, $new_price_num)) {
+                    // Same as the normal price: keep it, and drop a sale that is only a rounding difference.
+                    $new_price = $old_regular_price;
+                    if ($old_price_num !== null) {
+                        $this->logger->info('Powerall price ' . $new_price_num . ' equals the regular price ' . $old_regular_price . ' apart from VAT rounding; sale price removed for SKU ' . $sku);
+                        $product->set_sale_price('');
+                        $product->set_date_on_sale_from('');
+                        $product->set_date_on_sale_to('');
+                        $product->save();
+                        wc_update_product_lookup_tables($product_id);
+                        $price_changed = true;
+                    }
+                } elseif ($old_price_num === null || abs($old_price_num - $new_price_num) >= 0.0001) {
 
                     $this->logger->info ('set_sale_price ' . $new_price . ' for SKU ' . $sku);
 
-                    if ($product->get_regular_price () >= $new_price || !$product->get_sale_price()) {
+                    // 'edit' reads the stored price; the default view context lets Syndified
+                    // turn it into a price excluding VAT outside wp-admin (the nightly cron).
+                    if ((float) $product->get_regular_price('edit') >= $new_price_num || $product->get_sale_price('edit') === '') {
 
                         delete_post_meta ($product_id, '_regular_price');
                         delete_post_meta ($product_id, '_price');
@@ -637,6 +672,9 @@ class Product_Sync {
             // the report compares the actual regular and sale prices instead.
             if ($price_changed && $this->sync_report) {
                 $this->sync_report->record_price_change($product, $sku, $old_regular_price, (string) $old_price);
+            }
+            if ($price_changed) {
+                Activity_Log::add_price_change($product, $old_regular_price, (string) $old_price);
             }
         }
 
@@ -709,12 +747,12 @@ class Product_Sync {
         if ($price_changed || $stock_changed) {
             $this->sync_meta_to_wpml_translations(
                 $saved_product_id,
-                $price_changed && !$own_promotions ? $new_price : null,
+                null,
                 $stock_changed ? $new_stock : null,
                 $new_stock_status
             );
         }
-        if ($price_changed && $own_promotions) {
+        if ($price_changed) {
             $this->sync_prices_to_wpml_translations($saved_product_id, $product);
         }
 
@@ -775,13 +813,17 @@ class Product_Sync {
         $current_regular = (string) $product->get_regular_price('edit');
         $current_sale = (string) $product->get_sale_price('edit');
 
+        if ($regular !== null && self::is_rounding_difference($current_regular, $regular)) {
+            $regular = floatval($current_regular);
+        }
+
         if ($regular === null) {
             $this->logger->warning('No AdvicePrice or SalesPrice in Powerall for SKU ' . $sku . '; price left unchanged.');
             return array('changed' => false, 'price' => $current_sale !== '' ? $current_sale : $current_regular);
         }
 
         $promo = $to_shop_price($product_data['PromotionalPrice'] ?? null);
-        $sale = $promo !== null && $promo < $regular ? $promo : null;
+        $sale = $promo !== null && $promo < $regular && !self::is_rounding_difference($promo, $regular) ? $promo : null;
 
         $same = function ($current, $target) {
             if ($target === null) {
@@ -813,7 +855,7 @@ class Product_Sync {
     }
 
     /**
-     * Copy regular price, sale price and cleared sale dates to WPML translations.
+     * Copy regular price, sale price and sale dates to WPML translations.
      *
      * @param int $product_id Original (source-language) product ID
      * @param \WC_Product $product The saved original product
@@ -832,6 +874,8 @@ class Product_Sync {
 
         $regular = (string) $product->get_regular_price('edit');
         $sale = (string) $product->get_sale_price('edit');
+        $from = $product->get_date_on_sale_from('edit');
+        $to = $product->get_date_on_sale_to('edit');
 
         foreach ($translations as $translation) {
             $translated_id = (int) ($translation->element_id ?? 0);
@@ -841,9 +885,14 @@ class Product_Sync {
 
             update_post_meta($translated_id, '_regular_price', $regular);
             update_post_meta($translated_id, '_sale_price', $sale);
-            update_post_meta($translated_id, '_price', $sale !== '' ? $sale : $regular);
-            delete_post_meta($translated_id, '_sale_price_dates_from');
-            delete_post_meta($translated_id, '_sale_price_dates_to');
+            update_post_meta($translated_id, '_price', $sale !== '' && $product->is_on_sale('edit') ? $sale : $regular);
+            foreach (array('_sale_price_dates_from' => $from, '_sale_price_dates_to' => $to) as $key => $date) {
+                if ($date) {
+                    update_post_meta($translated_id, $key, $date->getTimestamp());
+                } else {
+                    delete_post_meta($translated_id, $key);
+                }
+            }
             wc_delete_product_transients($translated_id);
         }
     }
@@ -896,6 +945,7 @@ class Product_Sync {
                 'sku'                  => isset($product_data['EanCode']) ? (string) $product_data['EanCode'] : '',
                 'product_name'         => isset($product_data['Description1']) ? (string) $product_data['Description1'] : '',
                 'sales_price'          => $product_data['SalesPrice'] ?? null,
+                'advice_price'         => $product_data['AdvicePrice'] ?? null,
                 'promotional_price'    => $product_data['PromotionalPrice'] ?? null,
                 'sales_price_inc_vat'  => isset($product_data['SalesPriceIsIncVat']) ? (bool) $product_data['SalesPriceIsIncVat'] : null,
                 'applied_price'        => $new_price,
@@ -1166,8 +1216,8 @@ class Product_Sync {
                         if (!$variation) {
                             continue;
                         }
-                        $regular = $variation->get_regular_price();
-                        $sale = $variation->get_sale_price();
+                        $regular = $variation->get_regular_price('edit');
+                        $sale = $variation->get_sale_price('edit');
 
                         if ($sale !== '' && $sale !== null) {
                             $sale = round(floatval($sale), 2);
@@ -1175,27 +1225,27 @@ class Product_Sync {
 
                         $regular_num = $regular !== '' ? floatval($regular) : null;
                         $sale_num = $sale !== '' ? floatval($sale) : null;
-                        if ($sale_num !== null && $regular_num !== null && abs($sale_num - $regular_num) < 0.0001) {
+                        if ($sale_num !== null && $regular_num !== null && self::is_rounding_difference($sale_num, $regular_num)) {
                             $variation->set_sale_price('');
                             $variation->save();
                             $updated++;
-                            $this->logger->info('Removed sale price for variation ID ' . $var_id . ' (regular == sale)');
+                            $this->logger->info('Removed sale price for variation ID ' . $var_id . ' (sale within rounding of regular)');
                         }
                     }
                 } else {
-                    $regular = $prod->get_regular_price();
-                    $sale = $prod->get_sale_price();
+                    $regular = $prod->get_regular_price('edit');
+                    $sale = $prod->get_sale_price('edit');
                     if ($sale !== '' && $sale !== null) {
                         $sale = round(floatval($sale), 2);
                     }
 
                     $regular_num = $regular !== '' ? floatval($regular) : null;
                     $sale_num = $sale !== '' ? floatval($sale) : null;
-                    if ($sale_num !== null && $regular_num !== null && abs($sale_num - $regular_num) < 0.0001) {
+                    if ($sale_num !== null && $regular_num !== null && self::is_rounding_difference($sale_num, $regular_num)) {
                         $prod->set_sale_price('');
                         $prod->save();
                         $updated++;
-                        $this->logger->info('Removed sale price for product ID ' . $pid . ' (regular == sale)');
+                        $this->logger->info('Removed sale price for product ID ' . $pid . ' (sale within rounding of regular)');
                     }
                 }
             }
@@ -1229,6 +1279,8 @@ class Product_Sync {
             'paged' => $paged,
             'fields' => 'ids',
             'no_found_rows' => true,
+            // Include every WPML language, not just the admin's current one.
+            'suppress_filters' => true,
         );
 
         $query = new \WP_Query($args);
@@ -1247,8 +1299,8 @@ class Product_Sync {
                     if (!$variation) {
                         continue;
                     }
-                    $regular = $variation->get_regular_price();
-                    $sale = $variation->get_sale_price();
+                    $regular = $variation->get_regular_price('edit');
+                    $sale = $variation->get_sale_price('edit');
 
                     if ($sale !== '' && $sale !== null) {
                         $sale = round(floatval($sale), 2);
@@ -1256,16 +1308,16 @@ class Product_Sync {
 
                     $regular_num = $regular !== '' ? floatval($regular) : null;
                     $sale_num = $sale !== '' ? floatval($sale) : null;
-                    if ($sale_num !== null && $regular_num !== null && abs($sale_num - $regular_num) < 0.0001) {
+                    if ($sale_num !== null && $regular_num !== null && self::is_rounding_difference($sale_num, $regular_num)) {
                         $variation->set_sale_price('');
                         $variation->save();
                         $updated++;
-                        $this->logger->info('Removed sale price for variation ID ' . $var_id . ' (regular == sale)');
+                        $this->logger->info('Removed sale price for variation ID ' . $var_id . ' (sale within rounding of regular)');
                     }
                 }
             } else {
-                $regular = $prod->get_regular_price();
-                $sale = $prod->get_sale_price();
+                $regular = $prod->get_regular_price('edit');
+                $sale = $prod->get_sale_price('edit');
 
                 if ($sale !== '' && $sale !== null) {
                     $sale = round(floatval($sale), 2);
@@ -1273,11 +1325,11 @@ class Product_Sync {
 
                 $regular_num = $regular !== '' ? floatval($regular) : null;
                 $sale_num = $sale !== '' ? floatval($sale) : null;
-                if ($sale_num !== null && $regular_num !== null && abs($sale_num - $regular_num) < 0.0001) {
+                if ($sale_num !== null && $regular_num !== null && self::is_rounding_difference($sale_num, $regular_num)) {
                     $prod->set_sale_price('');
                     $prod->save();
                     $updated++;
-                    $this->logger->info('Removed sale price for product ID ' . $pid . ' (regular == sale)');
+                    $this->logger->info('Removed sale price for product ID ' . $pid . ' (sale within rounding of regular)');
                 }
             }
         }
@@ -1553,6 +1605,7 @@ class Product_Sync {
 
         $this->save_manual_sync_state($state);
         $this->delete_manual_sync_cache($state['run_id']);
+        $this->add_sync_activity(__('Manual product sync finished', 'dsn-woo-powerall'), $state);
 
         return $state;
     }
@@ -1592,8 +1645,27 @@ class Product_Sync {
         ));
 
         (new Sync_Report())->send();
+        $this->add_sync_activity(__('Daily product sync finished', 'dsn-woo-powerall'), $state);
 
         return $state;
+    }
+
+    /**
+     * Add a finished sync run to the activity history.
+     *
+     * @param string $title
+     * @param array $state Completed sync state
+     * @return void
+     */
+    private function add_sync_activity($title, array $state) {
+        Activity_Log::add('sync', sprintf(
+            /* translators: 1: "Daily product sync finished", 2: products checked, 3: updated, 4: failed */
+            __('%1$s: %2$d products checked, %3$d updated, %4$d with a problem.', 'dsn-woo-powerall'),
+            $title,
+            (int) ($state['processed'] ?? 0),
+            (int) ($state['updated'] ?? 0),
+            (int) ($state['failed'] ?? 0)
+        ));
     }
 
     /**
