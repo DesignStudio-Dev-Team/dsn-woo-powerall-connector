@@ -419,3 +419,12 @@
 .dsnp-explain summary::after {
     content: none !important;
 }
+
+/* Notices other plugins print outside the notice hooks. The plugin's own
+   messages are settings errors or carry .dsnp-notice. */
+.dsnp-screen #wpbody-content div.notice:not(.settings-error):not(.dsnp-notice),
+.dsnp-screen #wpbody-content div.update-nag,
+.dsnp-screen #wpbody-content div.updated:not(.settings-error):not(.dsnp-notice),
+.dsnp-screen #wpbody-content div.error:not(.settings-error):not(.dsnp-notice) {
+    display: none !important;
+}

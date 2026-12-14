@@ -222,7 +222,7 @@ class Admin_Dashboard {
             return __('Prices are not taken from PowerAll. You set them yourself in WooCommerce.', 'dsn-woo-powerall');
         }
         if (Product_Sync::ignores_stihl_promotions()) {
-            return __('You set all prices in PowerAll. Promotions come from the PowerAll promotion price (actieprijs); STIHL promotions are ignored.', 'dsn-woo-powerall');
+            return __('You set prices in PowerAll. A PowerAll promotion price (actieprijs) comes first; products without one get the STIHL promotion while it runs.', 'dsn-woo-powerall');
         }
 
         return __('Prices come from PowerAll. STIHL promotions set the sale price of the products they apply to.', 'dsn-woo-powerall');
@@ -640,7 +640,7 @@ class Admin_Dashboard {
             return '—';
         }
 
-        $stihl_price = Product_Sync::ignores_stihl_promotions() ? null : $this->get_stihl_promo_price($product);
+        $stihl_price = $this->get_stihl_promo_price($product);
         if ($stihl_price !== null && abs($stihl_price - floatval($sale)) < 0.01) {
             $until = $product->get_date_on_sale_to('edit');
             return $until
@@ -825,13 +825,13 @@ class Admin_Dashboard {
         if ($notice === 'sent') {
             /* translators: %s: order number */
             $message = sprintf(__('Order #%s was sent to PowerAll.', 'dsn-woo-powerall'), $order->get_order_number());
-            echo '<div class="notice notice-success is-dismissible"><p>' . esc_html($message) . '</p></div>';
+            echo '<div class="notice notice-success is-dismissible dsnp-notice"><p>' . esc_html($message) . '</p></div>';
             return;
         }
 
         /* translators: %s: order number */
         $message = sprintf(__('Order #%s could not be sent to PowerAll. See below for what went wrong.', 'dsn-woo-powerall'), $order->get_order_number());
-        echo '<div class="notice notice-error is-dismissible"><p>' . esc_html($message) . '</p></div>';
+        echo '<div class="notice notice-error is-dismissible dsnp-notice"><p>' . esc_html($message) . '</p></div>';
     }
 
     /**

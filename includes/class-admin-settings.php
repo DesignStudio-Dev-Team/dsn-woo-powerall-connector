@@ -39,8 +39,50 @@ class Admin_Settings {
     public function __construct() {
         add_action('admin_init', array($this, 'register_settings'));
         add_action('update_option_' . Stock_Helper::EXCLUDED_WAREHOUSES_OPTION, array($this, 'recalculate_stock_after_exclusion_change'), 10, 2);
+        add_action('in_admin_header', array($this, 'hide_other_notices'), PHP_INT_MAX);
+        add_filter('admin_body_class', array($this, 'add_screen_body_class'));
         $this->logger = new Logger();
         $this->dashboard = new Admin_Dashboard();
+    }
+
+    /**
+     * Whether the current admin screen is one of this plugin's.
+     *
+     * @return bool
+     */
+    private function is_plugin_screen() {
+        $screen = function_exists('get_current_screen') ? get_current_screen() : null;
+
+        return $screen && in_array($screen->id, $this->get_page_hooks(), true);
+    }
+
+    /**
+     * Keep the PowerAll screens clear of notices from WordPress and other
+     * plugins. Runs after every plugin has registered its notices and before
+     * WordPress prints them. The plugin's own messages are printed by the
+     * screens themselves, so they still show.
+     *
+     * @return void
+     */
+    public function hide_other_notices() {
+        if (!$this->is_plugin_screen()) {
+            return;
+        }
+
+        foreach (array('admin_notices', 'all_admin_notices', 'network_admin_notices', 'user_admin_notices') as $hook) {
+            remove_all_actions($hook);
+        }
+    }
+
+    /**
+     * Mark the PowerAll screens so the stylesheet can hide notices that other
+     * plugins print without the notice hooks.
+     *
+     * @param string $classes
+     * @return string
+     */
+    public function add_screen_body_class($classes) {
+        return $this->is_plugin_screen() ? $classes . ' dsnp-screen' : $classes;
     }
 
     /**
@@ -470,7 +512,7 @@ class Admin_Settings {
             <hr>
 
             <h2><?php esc_html_e('Cleanup', 'dsn-woo-powerall'); ?></h2>
-            <p><?php esc_html_e('Remove sale price when it is equal to the regular price across all products.', 'dsn-woo-powerall'); ?></p>
+            <p><?php esc_html_e('Remove sale prices that are the same as the normal price, or differ from it by only 1 or 2 cents because of VAT rounding. Real sales are not touched. Covers every product and every language.', 'dsn-woo-powerall'); ?></p>
             <form method="post" action="">
                 <?php wp_nonce_field('dsn_woo_powerall_cleanup_sale_prices', 'dsn_woo_powerall_cleanup_nonce'); ?>
                 <input type="submit" name="dsn_woo_powerall_cleanup" class="button button-secondary" value="<?php esc_attr_e('Cleanup sale prices', 'dsn-woo-powerall'); ?>">
@@ -527,7 +569,7 @@ class Admin_Settings {
         ?>
         <h2><?php esc_html_e('Restore Syndified Promotion Prices', 'dsn-woo-powerall'); ?></h2>
         <?php if (Product_Sync::ignores_stihl_promotions()) : ?>
-            <p><?php esc_html_e('Not available: the "Ignore STIHL Promotions" setting is on, so prices come from Powerall only.', 'dsn-woo-powerall'); ?></p>
+            <p><?php esc_html_e('Not needed: with sale prices set "Me, in PowerAll", the product update applies STIHL promotions itself to products without a PowerAll promotion price.', 'dsn-woo-powerall'); ?></p>
             <?php return; ?>
         <?php endif; ?>
         <p><?php esc_html_e('Before version 1.2.16 the product sync could not find Syndified\'s product data, so it replaced promotion prices with the normal Powerall price and left the promotion dates behind. This puts back every promotion that is still running or starts later, using the promotion price and dates saved by Syndified, and clears sale dates left on products that have no sale price.', 'dsn-woo-powerall'); ?></p>
@@ -543,7 +585,7 @@ class Admin_Settings {
             return;
         } ?>
 
-        <div class="notice <?php echo $applied ? (empty($result['errors']) ? 'notice-success' : 'notice-warning') : 'notice-info'; ?> inline" style="margin-top:16px">
+        <div class="notice <?php echo $applied ? (empty($result['errors']) ? 'notice-success' : 'notice-warning') : 'notice-info'; ?> inline dsnp-notice" style="margin-top:16px">
             <p><strong>
                 <?php
                 echo esc_html(sprintf(
@@ -1491,7 +1533,7 @@ class Admin_Settings {
             ),
             '1' => array(
                 'title' => __('Me, in PowerAll', 'dsn-woo-powerall'),
-                'text' => __('STIHL promotions are ignored. The normal price is the advice price (adviesprijs) in PowerAll, or the sales price (verkoopprijs) if there is no advice price. To put a product on sale, enter a promotion price (actieprijs) in PowerAll that is lower than the normal price; set it back to 0 to end the sale.', 'dsn-woo-powerall'),
+                'text' => __('The normal price is the advice price (adviesprijs) in PowerAll, or the sales price (verkoopprijs) if there is no advice price. To put a product on sale, enter a promotion price (actieprijs) in PowerAll that is lower than the normal price; set it back to 0 to end the sale. Products without an actieprijs get the STIHL promotion price while a STIHL promotion runs.', 'dsn-woo-powerall'),
             ),
         );
         ?>
