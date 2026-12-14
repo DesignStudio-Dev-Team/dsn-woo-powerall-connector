@@ -71,7 +71,48 @@ class Order_Sync {
             }
         }
 
+        $this->add_order_activity($order, $result);
+
         return $result;
+    }
+
+    /**
+     * Add the outcome of sending an order to the activity history.
+     *
+     * @param \WC_Order $order
+     * @param mixed $result send_order() result
+     * @return void
+     */
+    private function add_order_activity($order, $result) {
+        $order = wc_get_order($order->get_id());
+        if (!$order) {
+            return;
+        }
+
+        if (is_wp_error($result)) {
+            Activity_Log::add('order_failed', sprintf(
+                /* translators: 1: order number, 2: error message */
+                __('Order #%1$s could not be sent to PowerAll: %2$s', 'dsn-woo-powerall'),
+                $order->get_order_number(),
+                $result->get_error_message()
+            ), $order->get_edit_order_url());
+            return;
+        }
+
+        if ($order->get_meta(Sync_Notifier::PARTIAL_META)) {
+            Activity_Log::add('order_partial', sprintf(
+                /* translators: %s: order number */
+                __('Order #%s was sent to PowerAll, but some products were left out.', 'dsn-woo-powerall'),
+                $order->get_order_number()
+            ), $order->get_edit_order_url());
+            return;
+        }
+
+        Activity_Log::add('order_sent', sprintf(
+            /* translators: %s: order number */
+            __('Order #%s was sent to PowerAll.', 'dsn-woo-powerall'),
+            $order->get_order_number()
+        ), $order->get_edit_order_url());
     }
 
     /**

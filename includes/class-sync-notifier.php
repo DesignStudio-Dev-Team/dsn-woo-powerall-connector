@@ -443,7 +443,7 @@ class Sync_Notifier {
      * @param array $data Extra error data (skipped lines, relation code)
      * @return array{title:string,meaning:string,options:string[]}
      */
-    private function explain($code, $message, $order_number, $data = array()) {
+    public function explain($code, $message, $order_number, $data = array()) {
         $manual = 'Or enter the order in Powerall by hand.';
 
         switch ($code) {

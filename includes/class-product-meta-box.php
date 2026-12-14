@@ -34,7 +34,7 @@ class Product_Meta_Box {
         foreach (array('product', 'product_variation') as $screen) {
             add_meta_box(
                 'dsn_powerall_product_sync_info',
-                __('Powerall Sync Info', 'dsn-woo-powerall'),
+                __('PowerAll', 'dsn-woo-powerall'),
                 array($this, 'render_meta_box'),
                 $screen,
                 'side',
@@ -95,11 +95,11 @@ class Product_Meta_Box {
         <div class="dsn-ppmb">
             <?php if (empty($last_at)) : ?>
                 <p class="dsn-ppmb-empty">
-                    <?php esc_html_e('This product has not been synced from Powerall yet.', 'dsn-woo-powerall'); ?>
+                    <?php esc_html_e('This product has not been updated from PowerAll yet. Check that its SKU is the PowerAll product code.', 'dsn-woo-powerall'); ?>
                 </p>
             <?php else : ?>
                 <dl>
-                    <dt><?php esc_html_e('Last sync', 'dsn-woo-powerall'); ?></dt>
+                    <dt><?php esc_html_e('Last update', 'dsn-woo-powerall'); ?></dt>
                     <dd><?php echo esc_html($this->format_timestamp((int) $last_at)); ?></dd>
 
                     <dt><?php esc_html_e('Result', 'dsn-woo-powerall'); ?></dt>
@@ -110,10 +110,10 @@ class Product_Meta_Box {
                     <p class="dsn-ppmb-message"><?php echo esc_html($last_message); ?></p>
                 <?php endif; ?>
 
-                <h4><?php esc_html_e('Changes this run', 'dsn-woo-powerall'); ?></h4>
+                <h4><?php esc_html_e('What changed', 'dsn-woo-powerall'); ?></h4>
                 <?php $this->render_changes($changes); ?>
 
-                <h4><?php esc_html_e('Powerall payload', 'dsn-woo-powerall'); ?></h4>
+                <h4><?php esc_html_e('Data from PowerAll', 'dsn-woo-powerall'); ?></h4>
                 <?php $this->render_snapshot($snapshot); ?>
             <?php endif; ?>
 
@@ -161,20 +161,20 @@ class Product_Meta_Box {
      */
     private function render_changes(array $changes): void {
         if (empty($changes)) {
-            echo '<p class="dsn-ppmb-empty">' . esc_html__('Nothing changed — the product already matched Powerall.', 'dsn-woo-powerall') . '</p>';
+            echo '<p class="dsn-ppmb-empty">' . esc_html__('Nothing changed: the product already matched PowerAll.', 'dsn-woo-powerall') . '</p>';
             return;
         }
 
         $rows = array();
         if (isset($changes['price'])) {
             $rows[] = array(
-                __('Sale price', 'dsn-woo-powerall'),
+                __('Price', 'dsn-woo-powerall'),
                 $this->format_diff($changes['price']['from'] ?? null, $changes['price']['to'] ?? null),
             );
         }
         if (isset($changes['stock'])) {
             $rows[] = array(
-                __('Stock qty', 'dsn-woo-powerall'),
+                __('Stock', 'dsn-woo-powerall'),
                 $this->format_diff($changes['stock']['from'] ?? null, $changes['stock']['to'] ?? null),
             );
         }
@@ -187,7 +187,7 @@ class Product_Meta_Box {
         if (!empty($changes['manage_stock_enabled'])) {
             $rows[] = array(
                 __('Manage stock', 'dsn-woo-powerall'),
-                esc_html__('Enabled during this sync', 'dsn-woo-powerall'),
+                esc_html__('Turned on by the update', 'dsn-woo-powerall'),
             );
         }
 
@@ -235,16 +235,17 @@ class Product_Meta_Box {
 
         $labels = array(
             'product_code'         => __('Product code', 'dsn-woo-powerall'),
-            'sku'                  => __('EAN / SKU', 'dsn-woo-powerall'),
-            'product_name'         => __('Name', 'dsn-woo-powerall'),
-            'sales_price'          => __('SalesPrice', 'dsn-woo-powerall'),
-            'promotional_price'    => __('PromotionalPrice', 'dsn-woo-powerall'),
-            'sales_price_inc_vat'  => __('Price inc. VAT?', 'dsn-woo-powerall'),
-            'applied_price'        => __('Applied sale price', 'dsn-woo-powerall'),
-            'applied_stock'        => __('Applied stock qty', 'dsn-woo-powerall'),
-            'applied_stock_status' => __('Applied stock status', 'dsn-woo-powerall'),
-            'stock_mode'           => __('Stock mode', 'dsn-woo-powerall'),
-            'warehouse_count'      => __('Warehouses in payload', 'dsn-woo-powerall'),
+            'sku'                  => __('EAN barcode', 'dsn-woo-powerall'),
+            'product_name'         => __('Name in PowerAll', 'dsn-woo-powerall'),
+            'sales_price'          => __('Sales price (verkoopprijs)', 'dsn-woo-powerall'),
+            'advice_price'         => __('Advice price (adviesprijs)', 'dsn-woo-powerall'),
+            'promotional_price'    => __('Promotion price (actieprijs)', 'dsn-woo-powerall'),
+            'sales_price_inc_vat'  => __('PowerAll prices include VAT', 'dsn-woo-powerall'),
+            'applied_price'        => __('Price in the shop', 'dsn-woo-powerall'),
+            'applied_stock'        => __('Stock in the shop', 'dsn-woo-powerall'),
+            'applied_stock_status' => __('Stock status', 'dsn-woo-powerall'),
+            'stock_mode'           => __('Stock figure used', 'dsn-woo-powerall'),
+            'warehouse_count'      => __('Warehouses', 'dsn-woo-powerall'),
         );
 
         echo '<table><tbody>';

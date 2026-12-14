@@ -45,8 +45,8 @@ class Sync_Report {
      * @return void
      */
     public function record_price_change($product, $sku, $regular_from, $sale_from) {
-        $regular_to = (string) $product->get_regular_price();
-        $sale_to = (string) $product->get_sale_price();
+        $regular_to = (string) $product->get_regular_price('edit');
+        $sale_to = (string) $product->get_sale_price('edit');
         $product_id = $product->get_id();
 
         $report = $this->read();

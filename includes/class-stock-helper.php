@@ -13,11 +13,11 @@ class Stock_Helper {
      */
     public static function get_available_modes() {
         return array(
-            'FreeStock' => __('FreeStock Only', 'dsn-woo-powerall'),
-            'EconomicalStock' => __('EconomicalStock Only', 'dsn-woo-powerall'),
-            'ShelfStock' => __('ShelfStock Only', 'dsn-woo-powerall'),
-            'FreeStock_ShelfStock' => __('FreeStock + ShelfStock', 'dsn-woo-powerall'),
-            'all_combined' => __('All Combined (EconomicalStock + FreeStock + ShelfStock)', 'dsn-woo-powerall'),
+            'FreeStock' => __('Free stock (recommended)', 'dsn-woo-powerall'),
+            'EconomicalStock' => __('Economic stock', 'dsn-woo-powerall'),
+            'ShelfStock' => __('Shelf stock', 'dsn-woo-powerall'),
+            'FreeStock_ShelfStock' => __('Free stock + shelf stock', 'dsn-woo-powerall'),
+            'all_combined' => __('Free + shelf + economic stock added together', 'dsn-woo-powerall'),
         );
     }
 
