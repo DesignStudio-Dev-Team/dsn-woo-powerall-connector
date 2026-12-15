@@ -71,7 +71,7 @@ class Activity_Log {
     }
 
     /**
-     * Price as a customer sees it: "€52.03 (was €56.00)" or "€56.00".
+     * Price as a customer sees it: "€52.03 on sale (normally €56.00)" or "€56.00".
      *
      * @param string $regular
      * @param string $sale
@@ -84,7 +84,7 @@ class Activity_Log {
 
         if ($sale !== '' && $regular !== '' && floatval($sale) < floatval($regular)) {
             /* translators: 1: sale price, 2: regular price */
-            return sprintf(__('%1$s (was %2$s)', 'dsn-woo-powerall'), $format($sale), $format($regular));
+            return sprintf(__('%1$s on sale (normally %2$s)', 'dsn-woo-powerall'), $format($sale), $format($regular));
         }
         if ($sale !== '') {
             return $format($sale);
