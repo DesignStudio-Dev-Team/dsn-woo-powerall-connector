@@ -8,6 +8,9 @@ class DSN_Woo_Powerall {
     private const DAILY_SYNC_LAST_STATUS_OPTION = 'dsn_woo_powerall_daily_sync_last_status';
     private const DAILY_SYNC_DEBUG_CHECK_OPTION = 'dsn_woo_powerall_daily_sync_debug_last_check';
     private const DAILY_SYNC_RECOVERY_DELAY_SECONDS = 60;
+    private const DAILY_SYNC_LOCK_OPTION = 'dsn_woo_powerall_daily_sync_lock';
+    // A worker refreshes the lock after every batch; one this old has died.
+    private const DAILY_SYNC_LOCK_STALE_SECONDS = 300;
 
     /**
      * Plugin instance.
@@ -488,6 +491,14 @@ class DSN_Woo_Powerall {
         // Queue recovery before doing work. A fatal timeout cannot schedule its own retry.
         $this->schedule_next_daily_sync_batch(self::DAILY_SYNC_RECOVERY_DELAY_SECONDS);
 
+        // The recovery event fires while this worker is still busy; without the
+        // lock it would start a second worker on the same run, and so on every minute.
+        $lock = $this->acquire_daily_sync_lock();
+        if ($lock === false) {
+            $this->logger->info('Daily product sync batch skipped: another worker is processing this run.');
+            return array('status' => 'running', 'last_message' => 'Another worker is processing this run.');
+        }
+
         try {
             do {
                 $result = $this->product_sync->process_cron_sync_batch();
@@ -498,8 +509,13 @@ class DSN_Woo_Powerall {
                 }
 
                 $status = isset($result['status']) ? (string) $result['status'] : '';
+                if ($status !== 'completed' && !$this->refresh_daily_sync_lock($lock)) {
+                    $this->logger->warning('Daily product sync batch stopped: another worker took over this run.');
+                    return $result;
+                }
             } while ($status !== 'completed');
         } catch (\Throwable $e) {
+            $this->release_daily_sync_lock($lock);
             $this->logger->error('Daily product sync cron batch failed with an uncaught error: ' . $e->getMessage());
             (new Sync_Report())->record_run_error('The daily sync crashed partway through: ' . $e->getMessage());
             update_option(self::DAILY_SYNC_LAST_STATUS_OPTION, array(
@@ -514,6 +530,8 @@ class DSN_Woo_Powerall {
 
             throw $e;
         }
+
+        $this->release_daily_sync_lock($lock);
 
         if (is_wp_error($result)) {
             $this->logger->error('Daily product sync cron batch stopped with error: ' . $result->get_error_message() . '. Resetting the failed run and scheduling a fresh start retry.');
@@ -555,6 +573,108 @@ class DSN_Woo_Powerall {
         }
 
         return $result;
+    }
+
+    /**
+     * Take the daily sync lock, or take over one whose worker stopped refreshing it.
+     *
+     * Uses plain queries rather than add_option(), which overwrites an existing
+     * row and so cannot tell two workers apart.
+     *
+     * @return string|false Lock token, or false when another worker holds the lock
+     */
+    private function acquire_daily_sync_lock() {
+        global $wpdb;
+
+        $token = wp_generate_uuid4();
+        $value = $token . '|' . time();
+
+        $inserted = $wpdb->query($wpdb->prepare(
+            "INSERT IGNORE INTO {$wpdb->options} (option_name, option_value, autoload) VALUES (%s, %s, 'no')",
+            self::DAILY_SYNC_LOCK_OPTION,
+            $value
+        ));
+        if ($inserted) {
+            $this->forget_cached_daily_sync_lock();
+            return $token;
+        }
+
+        $current = (string) $wpdb->get_var($wpdb->prepare(
+            "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s",
+            self::DAILY_SYNC_LOCK_OPTION
+        ));
+        $parts = explode('|', $current);
+        $heartbeat = isset($parts[1]) ? (int) $parts[1] : 0;
+        if (time() - $heartbeat < self::DAILY_SYNC_LOCK_STALE_SECONDS) {
+            return false;
+        }
+
+        // Only one worker can replace this exact stale value.
+        $taken = $wpdb->query($wpdb->prepare(
+            "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value = %s",
+            $value,
+            self::DAILY_SYNC_LOCK_OPTION,
+            $current
+        ));
+        $this->forget_cached_daily_sync_lock();
+        if (!$taken) {
+            return false;
+        }
+
+        $this->logger->warning(sprintf(
+            'Daily product sync lock taken over: the previous worker stopped %d seconds ago.',
+            time() - $heartbeat
+        ));
+
+        return $token;
+    }
+
+    /**
+     * Update the lock's heartbeat.
+     *
+     * @param string $token
+     * @return bool Whether this worker still holds the lock
+     */
+    private function refresh_daily_sync_lock($token) {
+        global $wpdb;
+
+        $wpdb->query($wpdb->prepare(
+            "UPDATE {$wpdb->options} SET option_value = %s WHERE option_name = %s AND option_value LIKE %s",
+            $token . '|' . time(),
+            self::DAILY_SYNC_LOCK_OPTION,
+            $wpdb->esc_like($token) . '|%'
+        ));
+        $current = (string) $wpdb->get_var($wpdb->prepare(
+            "SELECT option_value FROM {$wpdb->options} WHERE option_name = %s",
+            self::DAILY_SYNC_LOCK_OPTION
+        ));
+
+        return strpos($current, $token . '|') === 0;
+    }
+
+    /**
+     * Release the lock if this worker still holds it.
+     *
+     * @param string $token
+     * @return void
+     */
+    private function release_daily_sync_lock($token) {
+        global $wpdb;
+
+        $wpdb->query($wpdb->prepare(
+            "DELETE FROM {$wpdb->options} WHERE option_name = %s AND option_value LIKE %s",
+            self::DAILY_SYNC_LOCK_OPTION,
+            $wpdb->esc_like($token) . '|%'
+        ));
+        $this->forget_cached_daily_sync_lock();
+    }
+
+    /**
+     * @return void
+     */
+    private function forget_cached_daily_sync_lock() {
+        wp_cache_delete(self::DAILY_SYNC_LOCK_OPTION, 'options');
+        wp_cache_delete('notoptions', 'options');
     }
 
     /**

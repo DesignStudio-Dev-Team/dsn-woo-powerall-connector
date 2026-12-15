@@ -3,7 +3,7 @@
  * Plugin Name: DSN WooCommerce to Powerall Connector
  * Plugin URI: https://designstudionetwork.com
  * Description: Connects WooCommerce with Powerall CRM for product and order synchronization
- * Version: 1.2.17
+ * Version: 1.2.18
  * Author: DesignStudio Network Inc
  * Author URI: https://designstudionetwork.com
  * Text Domain: dsn-woo-powerall
