@@ -580,7 +580,8 @@ class Product_Sync {
                 $this->logger->info('Using PromotionalPrice for SKU ' . $sku . ': ' . $promotional_price);
             }
 
-            if ($price_includes_vat === false && $new_price !== '' && $new_price !== null) {
+            // Powerall's PromotionalPrice is always excl. VAT; SalesPriceIsIncVat only describes SalesPrice.
+            if (($has_promo_price || $price_includes_vat === false) && $new_price !== '' && $new_price !== null) {
                 $new_price = floatval($new_price) * 1.21;
             }
 
@@ -783,7 +784,7 @@ class Product_Sync {
      * price, with no dates (Powerall has none). Without one, the product's running
      * or upcoming STIHL promotion from Syndified, with its start and end dates.
      * Otherwise no sale. Prices excluding VAT get 21% added, as in the default
-     * price logic. Changes are set on $product, which the caller saves.
+     * price logic; PromotionalPrice is always excluding VAT. Changes are set on $product, which the caller saves.
      *
      * @param \WC_Product $product
      * @param array $product_data Powerall product record
@@ -822,7 +823,9 @@ class Product_Sync {
             return array('changed' => false, 'price' => $current_sale !== '' ? $current_sale : $current_regular);
         }
 
-        $promo = $to_shop_price($product_data['PromotionalPrice'] ?? null);
+        // PromotionalPrice is always excl. VAT, whatever SalesPriceIsIncVat says.
+        $promo = $product_data['PromotionalPrice'] ?? null;
+        $promo = ($promo === '' || $promo === null || floatval($promo) <= 0) ? null : round(floatval($promo) * 1.21, 2);
         $sale = $promo !== null && $promo < $regular && !self::is_rounding_difference($promo, $regular) ? $promo : null;
 
         $same = function ($current, $target) {
