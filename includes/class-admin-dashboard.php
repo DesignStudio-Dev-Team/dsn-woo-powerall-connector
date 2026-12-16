@@ -225,7 +225,7 @@ class Admin_Dashboard {
             return __('You set prices in PowerAll. A PowerAll promotion price (actieprijs) comes first; products without one get the STIHL promotion while it runs.', 'dsn-woo-powerall');
         }
 
-        return __('Prices come from PowerAll. STIHL promotions set the sale price of the products they apply to.', 'dsn-woo-powerall');
+        return __('Prices come from PowerAll. STIHL promotions set the sale price of the products they apply to. Products not from Syndified get their sale price from the PowerAll actieprijs.', 'dsn-woo-powerall');
     }
 
     /**

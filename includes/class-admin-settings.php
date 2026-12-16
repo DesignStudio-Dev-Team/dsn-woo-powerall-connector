@@ -1529,7 +1529,7 @@ class Admin_Settings {
         $choices = array(
             '0' => array(
                 'title' => __('STIHL promotions', 'dsn-woo-powerall'),
-                'text' => __('When STIHL runs a promotion, the shop shows the STIHL promotion price until the promotion ends. PowerAll does not change the price of those products while the promotion runs. All other prices come from PowerAll.', 'dsn-woo-powerall'),
+                'text' => __('When STIHL runs a promotion, the shop shows the STIHL promotion price until the promotion ends. PowerAll does not change the price of those products while the promotion runs. All other prices come from PowerAll. Products that do not come from Syndified always work as in "Me, in PowerAll".', 'dsn-woo-powerall'),
             ),
             '1' => array(
                 'title' => __('Me, in PowerAll', 'dsn-woo-powerall'),
