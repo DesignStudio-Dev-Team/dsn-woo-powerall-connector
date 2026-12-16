@@ -44,6 +44,21 @@ class Product_Sync {
     }
 
     /**
+     * Whether Syndified manages the product (it, or its parent, has a console_id).
+     *
+     * @param \WC_Product $product
+     * @return bool
+     */
+    public static function is_syndified_product($product) {
+        foreach (array_filter(array($product->get_id(), $product->get_parent_id())) as $id) {
+            if ((string) get_post_meta($id, 'console_id', true) !== '') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Logger instance
      *
      * @var Logger
@@ -554,7 +569,8 @@ class Product_Sync {
         $stock_status_changed = false;
 
         $use_powerall_price = get_option('dsn_woo_powerall_use_sale_price', '1');
-        $own_promotions = $use_powerall_price && self::ignores_stihl_promotions();
+        // Products not from Syndified have no STIHL promotions, so PowerAll always sets their sale price.
+        $own_promotions = $use_powerall_price && (self::ignores_stihl_promotions() || !self::is_syndified_product($product));
         if ($own_promotions) {
             $own_price = $this->apply_powerall_promotion_pricing($product, $product_data, $sku);
             $new_price = $own_price['price'];
